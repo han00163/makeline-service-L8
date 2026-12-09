@@ -13,6 +13,7 @@ import (
 // Valid database API types
 const (
 	AZURE_COSMOS_DB_SQL_API = "cosmosdbsql"
+	AZURE_SQL               = "azuresql"
 )
 
 func main() {
@@ -21,8 +22,10 @@ func main() {
 	// Get the database API type
 	apiType := os.Getenv("ORDER_DB_API")
 	switch apiType {
-	case "cosmosdbsql":
+	case AZURE_COSMOS_DB_SQL_API:
 		log.Printf("Using Azure CosmosDB SQL API")
+	case AZURE_SQL:
+		log.Printf("Using Azure SQL Database")
 	default:
 		log.Printf("Using MongoDB API")
 	}
@@ -66,24 +69,16 @@ func fetchOrders(c *gin.Context) {
 		return
 	}
 
-	// Get orders from the queue
-	orders, err := getOrdersFromQueue()
-	if err != nil {
-		log.Printf("Failed to fetch orders from queue: %s", err)
-		c.AbortWithStatus(http.StatusInternalServerError)
-		return
-	}
-
-	// Save orders to database
-	err = client.repo.InsertOrders(orders)
-	if err != nil {
-		log.Printf("Failed to save orders to database: %s", err)
+	// Move new orders from Service Bus into the database
+	// (messages are removed from the queue only after they are saved)
+	if err := receiveAndSaveOrders(client.repo); err != nil {
+		log.Printf("Failed to receive and save orders: %s", err)
 		c.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
 
 	// Return the orders to be processed
-	orders, err = client.repo.GetPendingOrders()
+	orders, err := client.repo.GetPendingOrders()
 	if err != nil {
 		log.Printf("Failed to get pending orders from database: %s", err)
 		c.AbortWithStatus(http.StatusInternalServerError)
@@ -191,6 +186,15 @@ func initDatabase(apiType string) (*OrderService, error) {
 	dbName := getEnvVar("ORDER_DB_NAME")
 
 	switch apiType {
+	case AZURE_SQL:
+		// ORDER_DB_URI = server host name, e.g. myserver.database.windows.net
+		// ORDER_DB_USERNAME / ORDER_DB_PASSWORD are optional: when not set,
+		// Microsoft Entra ID (workload identity or az login) is used.
+		sqlRepo, err := NewSqlOrderRepo(dbURI, dbName, os.Getenv("ORDER_DB_USERNAME"), os.Getenv("ORDER_DB_PASSWORD"))
+		if err != nil {
+			return nil, err
+		}
+		return NewOrderService(sqlRepo), nil
 	case AZURE_COSMOS_DB_SQL_API:
 		containerName := getEnvVar("ORDER_DB_CONTAINER_NAME")
 		dbPartitionKey := getEnvVar("ORDER_DB_PARTITION_KEY")

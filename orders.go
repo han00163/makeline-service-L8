@@ -1,10 +1,16 @@
 package main
 
+import "time"
+
 type Order struct {
 	OrderID    string `json:"orderId"`
 	CustomerID string `json:"customerId"`
 	Items      []Item `json:"items"`
 	Status     Status `json:"status"`
+	// PlacedAt is set by order-service when it accepts the order (UTC).
+	PlacedAt time.Time `json:"placedAt"`
+	// FulfilledAt is set by the database when the order becomes Complete (UTC).
+	FulfilledAt *time.Time `json:"fulfilledAt,omitempty"`
 }
 
 type Status int
